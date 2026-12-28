@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { AnalyticsTracker } from "@/components/AnalyticsTracker";
+import { IOSInstallPrompt } from "@/components/IOSInstallPrompt";
 
 const siteUrl = "https://esportscalendar.org";
 const title = "Esports Calendar — Tournaments, Scrims, Rankings & Broadcasts";
@@ -115,10 +116,11 @@ const structuredData = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark">
-      <body>
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <body suppressHydrationWarning>
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
         <AnalyticsTracker />
+        <IOSInstallPrompt />
         {children}
       </body>
     </html>
