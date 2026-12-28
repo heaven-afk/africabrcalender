@@ -9,7 +9,7 @@ import {
 } from "date-fns";
 import { Medal, Trophy, Crosshair, Award, Mic2 } from "lucide-react";
 import { CalendarEvent } from "@/types/event";
-import { isScrimActiveOnDate } from "@/lib/utils";
+import { getEventsForDay } from "@/lib/utils";
 import { isEventOccurrenceLive } from "@/lib/eventTiming";
 
 interface GridViewProps {
@@ -24,13 +24,6 @@ interface GridViewProps {
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const CATEGORY_ICON = { ranking: Medal, tournament: Trophy, scrim: Crosshair, award: Award, podcast: Mic2 };
-
-function getEventsForDay(date: string, events: CalendarEvent[]) {
-  return events.filter((event) => {
-    if (event.recurrence) return isScrimActiveOnDate(date, event.recurrence, event.startDate, event.endDate);
-    return date >= event.startDate && date <= event.endDate;
-  });
-}
 
 const EventMark = ({ event, date, now }: { event: CalendarEvent; date: string; now: Date }) => {
   const Icon = CATEGORY_ICON[event.category];

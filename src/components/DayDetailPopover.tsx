@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { ShareButton } from "./ShareButton";
 import { format, parseISO } from "date-fns";
 import { X, ArrowUpRight, CalendarDays, Medal, Trophy, Crosshair, Award, Mic2 } from "lucide-react";
 import { CalendarEvent } from "@/types/event";
@@ -23,6 +24,7 @@ export const DayDetailPopover: React.FC<DayDetailPopoverProps> = ({ date, events
       <aside className="day-drawer" role="dialog" aria-modal="true" aria-labelledby="day-drawer-title" onMouseDown={(e) => e.stopPropagation()}>
         <header className="drawer-header">
           <span><CalendarDays /> Day schedule</span>
+          <ShareButton date={date} title={format(parseISO(date), "'Esports schedule for' MMMM d, yyyy")} />
           <button onClick={onClose} aria-label="Close day schedule"><X /></button>
         </header>
         <div className="day-drawer__heading">
@@ -31,6 +33,7 @@ export const DayDetailPopover: React.FC<DayDetailPopoverProps> = ({ date, events
           <span>{format(parseISO(date), "yyyy")} · {events.length} {events.length === 1 ? "event" : "events"}</span>
         </div>
         <div className="day-event-list">
+          {!events.length && <p className="p-4 text-sm text-neutral-400">No events scheduled for this day.</p>}
           {events.map((event) => {
             const Icon = ICONS[event.category];
             return (

@@ -9,6 +9,7 @@ import { format, parseISO } from "date-fns";
 import { CalendarEvent } from "@/types/event";
 import { CategoryPill } from "./CategoryPill";
 import { OrgLogo } from "./OrgLogo";
+import { ShareButton } from "./ShareButton";
 import { getStreamPlatform } from "@/lib/eventCatalog";
 import { getEventTimingStatus, isEventOccurrenceLive } from "@/lib/eventTiming";
 
@@ -44,6 +45,7 @@ export const EventModal: React.FC<EventModalProps> = ({ event, occurrenceDate, n
       <aside className="event-drawer" role="dialog" aria-modal="true" aria-labelledby="event-drawer-title" onMouseDown={(e) => e.stopPropagation()}>
         <header className="drawer-header">
           <span>Event details</span>
+          <ShareButton date={occurrenceDate || event.startDate} eventId={event.id} title={event.name} />
           <button onClick={onClose} aria-label="Close event details"><X /></button>
         </header>
 

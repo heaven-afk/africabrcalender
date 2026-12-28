@@ -1293,3 +1293,15 @@ body .font-display,
   .day-drawer::before,.event-drawer::before { width:100%; height:12px; margin:0; border-radius:20px 20px 0 0; background:#171918; }
   .day-drawer .drawer-header,.event-drawer .drawer-header { background:#171918; }
 }
+
+.drawer-header button.calendar-share {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  gap: 6px;
+  padding: 0 10px;
+  margin: 0 8px 0 auto;
+  font-size: 13px;
+}
+.drawer-header button.calendar-share:hover { color: white; border-color: #829489; }

@@ -20,6 +20,7 @@ import { Footer } from "@/components/Footer";
 import { CalendarEvent, EventCategory } from "@/types/event";
 import { Loader2, MapPinned, CalendarRange, Orbit, CircleAlert, RefreshCw } from "lucide-react";
 import { addMonths } from "date-fns";
+import { getEventsForDay, validDay } from "@/lib/utils";
 import { getEventTimingStatus } from "@/lib/eventTiming";
 import { trackAnalyticsEvent } from "@/lib/analytics-client";
 
@@ -86,7 +87,8 @@ export default function CalendarApp({ initialEvents, initialLoadError = false }:
   }, []);
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).has("event")) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("event") || validDay(params.get("day"))) return;
     let hasSeenTour = false;
     try { hasSeenTour = window.localStorage.getItem("esports-calendar-tour-v1") === "seen"; } catch { /* Show the tour when storage is unavailable. */ }
     if (hasSeenTour) return;
@@ -95,10 +97,16 @@ export default function CalendarApp({ initialEvents, initialLoadError = false }:
   }, []);
 
   useEffect(() => {
-    if (deepLinkHandledRef.current || allEvents.length === 0) return;
+    if (deepLinkHandledRef.current) return;
     const params = new URLSearchParams(window.location.search);
     const eventId = params.get("event");
     if (!eventId) {
+      const date = params.get("day");
+      if (validDay(date)) {
+        if (loadError && !allEvents.length) return;
+        setCurrentDate(new Date(date + "T12:00:00"));
+        setDayPopover({ date, events: getEventsForDay(date, allEvents) });
+      }
       deepLinkHandledRef.current = true;
       return;
     }
@@ -107,7 +115,7 @@ export default function CalendarApp({ initialEvents, initialLoadError = false }:
     if (!linkedEvent) return;
 
     const requestedDate = params.get("date");
-    const occurrenceDate = requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)
+    const occurrenceDate = validDay(requestedDate) && getEventsForDay(requestedDate, [linkedEvent]).length
       ? requestedDate
       : linkedEvent.startDate;
     const openingDate = new Date(`${occurrenceDate}T12:00:00`);
@@ -118,7 +126,7 @@ export default function CalendarApp({ initialEvents, initialLoadError = false }:
     setSelectedEvent(linkedEvent);
     setSelectedOccurrenceDate(occurrenceDate);
     deepLinkHandledRef.current = true;
-  }, [allEvents]);
+  }, [allEvents, loadError]);
 
   // ─── Fetch ALL events for grid view ──────────────────
   const fetchEvents = useCallback(async () => {

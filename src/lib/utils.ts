@@ -2,7 +2,23 @@
  * Pure utility functions — safe to import in both client and server components
  * No Node.js / fs dependencies
  */
-import { ScrimRecurrence } from "../types/event";
+import type { CalendarEvent, ScrimRecurrence } from "../types/event";
+
+export function getEventsForDay(date: string, events: CalendarEvent[]) {
+  return events.filter((event) => {
+    if (event.recurrence) return isScrimActiveOnDate(date, event.recurrence, event.startDate, event.endDate);
+    return date >= event.startDate && date <= event.endDate;
+  });
+}
+
+export function validDay(date?: string | null): date is string {
+  return !!date && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    new Date(date + "T12:00:00Z").toJSON()?.slice(0, 10) === date;
+}
+
+export function shareQuery(date: string, eventId?: string) {
+  return new URLSearchParams(eventId ? { event: eventId, date } : { day: date }).toString();
+}
 
 /**
  * Generate months overlapping with [startDate, endDate] in format YYYY-MM
