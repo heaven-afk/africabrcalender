@@ -5,7 +5,7 @@
 import { getEvents } from "@/lib/kv";
 import { getPublicEvents } from "@/lib/publicEvents";
 import { nextEventStart } from "@/lib/eventTiming";
-import { getPushClient, isVapidConfigured, PushSubscriptionRow, sendEventReminder } from "@/lib/push";
+import { canSendPush, getPushClient, PushSubscriptionRow, sendEventReminder } from "@/lib/push";
 
 const MINUTE = 60_000;
 /** How early a reminder may go out, and how late one is still worth sending if no check ran in time. */
@@ -13,16 +13,14 @@ const EARLY = 15 * MINUTE;
 const LATE = 60 * MINUTE;
 const PAGE = 500;
 
-type ReminderRow = PushSubscriptionRow & { event_ids: string[]; last_seen_at: string };
+type ReminderRow = PushSubscriptionRow & { id: string; event_ids: string[]; last_seen_at: string };
 
 const arrayLiteral = (ids: string[]) => `{${ids.map((id) => `"${id.replace(/(["\\])/g, "\\$1")}"`).join(",")}}`;
 
 let lastRun = 0;
 
 export async function sendDueReminders(now = new Date()): Promise<number> {
-  // Local copies and Vercel previews can share the live database, so only the live site may claim reminders.
-  const isPreview = Boolean(process.env.VERCEL_ENV) && process.env.VERCEL_ENV !== "production";
-  if (process.env.NODE_ENV !== "production" || isPreview || !isVapidConfigured()) return 0;
+  if (!canSendPush()) return 0;
   if (now.getTime() - lastRun < MINUTE) return 0;
   lastRun = now.getTime();
 
@@ -33,7 +31,7 @@ export async function sendDueReminders(now = new Date()): Promise<number> {
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await client
       .from("push_subscriptions")
-      .select("endpoint, p256dh, auth, categories, event_ids, is_admin, last_seen_at")
+      .select("id, endpoint, p256dh, auth, categories, event_ids, is_admin, last_seen_at")
       .neq("event_ids", "{}")
       .order("endpoint")
       .range(from, from + PAGE - 1);
@@ -60,7 +58,7 @@ export async function sendDueReminders(now = new Date()): Promise<number> {
     const { data: claimed, error } = await client
       .from("push_subscriptions")
       .update({ event_ids: left })
-      .eq("endpoint", row.endpoint)
+      .eq("id", row.id)
       .eq("event_ids", arrayLiteral(row.event_ids))
       .select("endpoint");
     if (error) console.error("[Push Reminders] Claim error:", error.message);
@@ -74,10 +72,11 @@ export async function sendDueReminders(now = new Date()): Promise<number> {
       if (outcome === "failed") failed.push(event.id);
     }
     if (failed.length) {
-      // Put it back so the next check tries again while it is still useful.
+      // Put it back so the next check tries again while it is still useful. Matched by id,
+      // because the browser may have moved to a new address in the meantime.
       await client.from("push_subscriptions")
         .update({ event_ids: [...left, ...failed] })
-        .eq("endpoint", row.endpoint)
+        .eq("id", row.id)
         .eq("event_ids", arrayLiteral(left));
     }
     return sent;

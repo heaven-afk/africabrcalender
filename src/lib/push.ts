@@ -1,7 +1,7 @@
 /**
  * Server-side Web Push notification helpers for Esports Calendar
  */
-import { createECDH } from "crypto";
+import { createECDH, hkdfSync } from "crypto";
 import webpush from "web-push";
 import { createClient } from "@supabase/supabase-js";
 import { CalendarEvent } from "@/types/event";
@@ -9,27 +9,36 @@ import { getEventTimes, getEventTimezone, getTimezoneLabel, getZonedClock } from
 
 // ─── VAPID Configuration ─────────────────────────────────────────────────────
 
-export function getVapidConfig() {
-  const publicKey =
-    process.env.VAPID_PUBLIC_KEY ||
-    process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
-    "BEmDROyPdokhCQ_7bMM-Z8CLlefcwJwNRQmkhxQpX7OvR8KqshQ97aOnj69GQKScq58nziLj8yKzRtYRMCfxpgw";
-  const privateKey = process.env.VAPID_PRIVATE_KEY;
-  const subject = process.env.VAPID_SUBJECT || "mailto:ogadizion01@gmail.com";
-  return { publicKey, privateKey, subject };
-}
-
-/** True only when the private key is present and belongs to the public key browsers are given. */
-export function isVapidConfigured(): boolean {
-  const { publicKey, privateKey } = getVapidConfig();
-  if (!publicKey || !privateKey) return false;
+function keyPair(privateKey: Buffer) {
+  if (privateKey.length !== 32) return null;
   try {
     const pair = createECDH("prime256v1");
-    pair.setPrivateKey(Buffer.from(privateKey, "base64url"));
-    return pair.getPublicKey().equals(Buffer.from(publicKey, "base64url"));
+    pair.setPrivateKey(privateKey);
+    return { publicKey: pair.getPublicKey("base64url"), privateKey: privateKey.toString("base64url") };
   } catch {
-    return false;
+    return null;
   }
+}
+
+/**
+ * The key pair that signs notifications. VAPID_PRIVATE_KEY is used when it is set. Otherwise the pair is
+ * derived from the database secret, so it is the same on every server and there is nothing to set up.
+ * Changing whichever secret is in use changes the pair, and each browser signs up again on its next visit.
+ */
+export function getVapidConfig() {
+  const databaseSecret = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const pair =
+    keyPair(Buffer.from(process.env.VAPID_PRIVATE_KEY || "", "base64url")) ||
+    (databaseSecret
+      ? keyPair(Buffer.from(hkdfSync("sha256", databaseSecret, "", "esports-calendar/web-push/v1", 32)))
+      : null);
+  return pair && { ...pair, subject: process.env.VAPID_SUBJECT || "mailto:ogadizion01@gmail.com" };
+}
+
+/** Local copies and Vercel previews can share the live database, so only the live site may message anyone. */
+export function canSendPush(): boolean {
+  const isPreview = Boolean(process.env.VERCEL_ENV) && process.env.VERCEL_ENV !== "production";
+  return process.env.NODE_ENV === "production" && !isPreview && Boolean(getVapidConfig());
 }
 
 /** Stored as the only category of someone who asked for an event reminder and nothing else. */
@@ -61,8 +70,9 @@ async function sendToSubscription(
   sub: PushSubscriptionRow,
   payload: object
 ): Promise<void> {
-  const { publicKey, privateKey, subject } = getVapidConfig();
-  webpush.setVapidDetails(subject, publicKey!, privateKey!);
+  const vapid = getVapidConfig();
+  if (!vapid) throw new Error("No key to sign notifications with.");
+  webpush.setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
 
   try {
     await webpush.sendNotification(
@@ -88,8 +98,8 @@ async function sendToSubscription(
  * public subscribers (filtered by their category preferences).
  */
 export async function broadcastEventNotification(event: CalendarEvent): Promise<void> {
-  if (!isVapidConfigured()) {
-    console.log("[Push] VAPID not configured. Skipping broadcast.");
+  if (!canSendPush()) {
+    console.log("[Push] Sending is off here. Skipping broadcast.");
     return;
   }
 
@@ -137,8 +147,8 @@ export async function broadcastEventNotification(event: CalendarEvent): Promise<
  * Notify admin subscribers that a new event has been submitted for review.
  */
 export async function notifyAdminsOfSubmission(event: CalendarEvent): Promise<void> {
-  if (!isVapidConfigured()) {
-    console.log("[Push] VAPID not configured. Skipping admin notification.");
+  if (!canSendPush()) {
+    console.log("[Push] Sending is off here. Skipping admin notification.");
     return;
   }
 
