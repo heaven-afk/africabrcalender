@@ -20,8 +20,9 @@ const arrayLiteral = (ids: string[]) => `{${ids.map((id) => `"${id.replace(/(["\
 let lastRun = 0;
 
 export async function sendDueReminders(now = new Date()): Promise<number> {
-  // Local copies share the live database, so only the live site may claim reminders.
-  if (process.env.NODE_ENV !== "production" || !isVapidConfigured()) return 0;
+  // Local copies and Vercel previews can share the live database, so only the live site may claim reminders.
+  const isPreview = Boolean(process.env.VERCEL_ENV) && process.env.VERCEL_ENV !== "production";
+  if (process.env.NODE_ENV !== "production" || isPreview || !isVapidConfigured()) return 0;
   if (now.getTime() - lastRun < MINUTE) return 0;
   lastRun = now.getTime();
 
