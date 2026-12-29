@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { saveEvent, deleteEvent, getEventById } from "@/lib/kv";
 import { CalendarEvent } from "@/types/event";
 import { sendDiscordCreateNotification, sendDiscordEditNotification } from "@/lib/discord";
@@ -40,9 +40,7 @@ export async function POST(request: NextRequest) {
     );
 
     // Fire web push notification to all matching subscribers
-    broadcastEventNotification(newEvent).catch((err) =>
-      console.error("Push broadcast error:", err)
-    );
+    after(() => broadcastEventNotification(newEvent).catch((err) => console.error("Push broadcast error:", err)));
 
     return NextResponse.json({ success: true, data: newEvent }, { status: 201 });
   } catch (error: any) {

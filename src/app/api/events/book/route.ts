@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { saveEvent } from "@/lib/kv";
 import { CalendarEvent, EventCategory } from "@/types/event";
 import { normalizeGame, normalizeRegion } from "@/lib/eventCatalog";
@@ -143,9 +143,7 @@ export async function POST(request: NextRequest) {
     uploadedPublicId = null;
 
     // Notify admins via web push that a new event needs review
-    notifyAdminsOfSubmission(newEvent).catch((err) =>
-      console.error("Admin push notification error:", err)
-    );
+    after(() => notifyAdminsOfSubmission(newEvent).catch((err) => console.error("Admin push notification error:", err)));
 
     return NextResponse.json(
       {

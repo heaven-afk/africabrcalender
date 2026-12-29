@@ -1,13 +1,15 @@
 /**
  * Server-side Web Push notification helpers for Esports Calendar
  */
+import { createECDH } from "crypto";
 import webpush from "web-push";
 import { createClient } from "@supabase/supabase-js";
 import { CalendarEvent } from "@/types/event";
+import { getEventTimes, getEventTimezone, getTimezoneLabel, getZonedClock } from "@/lib/eventTiming";
 
 // ─── VAPID Configuration ─────────────────────────────────────────────────────
 
-function getVapidConfig() {
+export function getVapidConfig() {
   const publicKey =
     process.env.VAPID_PUBLIC_KEY ||
     process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
@@ -17,14 +19,25 @@ function getVapidConfig() {
   return { publicKey, privateKey, subject };
 }
 
-function isVapidConfigured(): boolean {
+/** True only when the private key is present and belongs to the public key browsers are given. */
+export function isVapidConfigured(): boolean {
   const { publicKey, privateKey } = getVapidConfig();
-  return Boolean(publicKey && privateKey);
+  if (!publicKey || !privateKey) return false;
+  try {
+    const pair = createECDH("prime256v1");
+    pair.setPrivateKey(Buffer.from(privateKey, "base64url"));
+    return pair.getPublicKey().equals(Buffer.from(publicKey, "base64url"));
+  } catch {
+    return false;
+  }
 }
+
+/** Stored as the only category of someone who asked for an event reminder and nothing else. */
+export const REMINDERS_ONLY = "none";
 
 // ─── Supabase client (service role) ─────────────────────────────────────────
 
-function getPushClient() {
+export function getPushClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
@@ -33,7 +46,7 @@ function getPushClient() {
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-interface PushSubscriptionRow {
+export interface PushSubscriptionRow {
   endpoint: string;
   p256dh: string;
   auth: string;
@@ -102,7 +115,7 @@ export async function broadcastEventNotification(event: CalendarEvent): Promise<
 
   const payload = {
     title: event.name,
-    body: [event.orgName, event.game].filter(Boolean).join(" · "),
+    body: [event.orgName, event.game].filter(Boolean).join(", "),
     url: eventUrl,
     icon: "/favicon.png",
   };
@@ -150,7 +163,7 @@ export async function notifyAdminsOfSubmission(event: CalendarEvent): Promise<vo
 
   const payload = {
     title: "New event submission",
-    body: `${event.name} by ${event.orgName} — needs review`,
+    body: `${event.name} by ${event.orgName} needs review`,
     url: `${siteUrl}/admin`,
     icon: "/favicon.png",
   };
@@ -163,52 +176,29 @@ export async function notifyAdminsOfSubmission(event: CalendarEvent): Promise<vo
   console.log(`[Push] Admin notification: ${succeeded}/${results.length} admins notified for "${event.name}"`);
 }
 
-/**
- * Send an event reminder push notification to subscribers who explicitly
- * set a reminder for this event (or have it in their event_ids).
- */
-export async function broadcastEventReminder(event: CalendarEvent): Promise<{ delivered: number; total: number }> {
-  if (!isVapidConfigured()) {
-    console.log("[Push] VAPID not configured. Skipping reminder.");
-    return { delivered: 0, total: 0 };
-  }
+function formatClock(time: string) {
+  const [hour, minute] = time.split(":").map(Number);
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+}
 
-  const client = getPushClient();
-  if (!client) {
-    console.log("[Push] Supabase not configured. Skipping reminder.");
-    return { delivered: 0, total: 0 };
-  }
-
-  // Fetch subscriptions that have this event in their event_ids
-  const { data: subscriptions, error } = await client
-    .from("push_subscriptions")
-    .select("endpoint, p256dh, auth, categories, event_ids, is_admin")
-    .contains("event_ids", [event.id]);
-
-  if (error) {
-    console.error("[Push] Failed to query reminder subscriptions:", error);
-    return { delivered: 0, total: 0 };
-  }
-  if (!subscriptions || subscriptions.length === 0) {
-    return { delivered: 0, total: 0 };
-  }
-
+/** Sends one person's reminder. "gone" means that browser is no longer signed up, so there is nothing to retry. */
+export async function sendEventReminder(sub: PushSubscriptionRow, event: CalendarEvent, start: Date, started: boolean): Promise<"sent" | "gone" | "failed"> {
   const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://esportscalendar.org").replace(/\/$/, "");
-  const eventUrl = `${siteUrl}/?event=${encodeURIComponent(event.id)}&date=${encodeURIComponent(event.startDate)}`;
-  const timeStr = event.startTime ? `Starts at ${event.startTime}` : "Starting today";
-
-  const payload = {
-    title: `Starting soon: ${event.name}`,
-    body: [event.orgName, timeStr, event.game].filter(Boolean).join(" · "),
-    url: eventUrl,
-    icon: "/favicon.png",
-  };
-
-  const results = await Promise.allSettled(
-    subscriptions.map((sub: PushSubscriptionRow) => sendToSubscription(sub, payload))
-  );
-
-  const succeeded = results.filter((r) => r.status === "fulfilled").length;
-  console.log(`[Push] Reminder broadcast: ${succeeded}/${results.length} delivered for "${event.name}"`);
-  return { delivered: succeeded, total: results.length };
+  const { startTime } = getEventTimes(event);
+  const when = startTime
+    ? `${started ? "Started" : "Starts"} at ${formatClock(startTime)} ${getTimezoneLabel(getEventTimezone(event))}`
+    : "Starts today";
+  try {
+    await sendToSubscription(sub, {
+      title: event.name,
+      body: [when, event.game].filter(Boolean).join(", "),
+      url: `${siteUrl}/?event=${encodeURIComponent(event.id)}&date=${getZonedClock(start, getEventTimezone(event)).date}`,
+      icon: "/favicon.png",
+    });
+    return "sent";
+  } catch (err: any) {
+    if (err?.statusCode === 404 || err?.statusCode === 410) return "gone";
+    console.error("[Push] Reminder failed:", err?.statusCode || err?.message);
+    return "failed";
+  }
 }

@@ -1,15 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { getPushClient, REMINDERS_ONLY } from "@/lib/push";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-
-function getClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false } });
-}
 
 // POST — toggle/add/remove an event ID from a subscriber's event_ids array
 export async function POST(request: NextRequest) {
@@ -24,7 +17,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const client = getClient();
+    const client = getPushClient();
     if (!client) {
       return NextResponse.json(
         { success: false, error: "Database not configured" },
@@ -40,13 +33,8 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
 
     if (fetchErr) {
-      console.warn("[Push Remind] Error checking subscription:", fetchErr.message);
-      // Graceful fallback if event_ids column is not yet migrated
-      return NextResponse.json({
-        success: true,
-        isReminded: action === "add" || action === "toggle",
-        warning: "Database column pending migration",
-      });
+      console.error("[Push Remind] Error checking subscription:", fetchErr.message);
+      return NextResponse.json({ success: false, error: "Reminder not saved" }, { status: 500 });
     }
 
     let currentEventIds: string[] = Array.isArray(existing?.event_ids) ? existing.event_ids : [];
@@ -81,7 +69,7 @@ export async function POST(request: NextRequest) {
           endpoint,
           p256dh: keys.p256dh,
           auth: keys.auth,
-          categories: [],
+          categories: [REMINDERS_ONLY],
           event_ids: currentEventIds,
           is_admin: false,
           last_seen_at: new Date().toISOString(),
@@ -89,7 +77,8 @@ export async function POST(request: NextRequest) {
         { onConflict: "endpoint" }
       );
       if (insertErr) {
-        console.warn("[Push Remind] Insert error:", insertErr.message);
+        console.error("[Push Remind] Insert error:", insertErr.message);
+        return NextResponse.json({ success: false, error: "Reminder not saved" }, { status: 500 });
       }
     } else {
       // 3. Update event_ids on existing subscription
@@ -102,7 +91,8 @@ export async function POST(request: NextRequest) {
         .eq("endpoint", endpoint);
 
       if (updateErr) {
-        console.warn("[Push Remind] Update error:", updateErr.message);
+        console.error("[Push Remind] Update error:", updateErr.message);
+        return NextResponse.json({ success: false, error: "Reminder not saved" }, { status: 500 });
       }
     }
 

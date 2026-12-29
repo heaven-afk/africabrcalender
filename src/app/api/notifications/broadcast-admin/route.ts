@@ -1,22 +1,22 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
+import { authorizeAdminRequest } from "@/lib/adminAuth";
+import { getEventById } from "@/lib/kv";
 import { notifyAdminsOfSubmission } from "@/lib/push";
-import { CalendarEvent } from "@/types/event";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+// Admins only, and only for an event that exists: the message is built from the saved event, never from the request.
 export async function POST(request: NextRequest) {
   try {
-    const event: CalendarEvent = await request.json();
+    const { authorized } = await authorizeAdminRequest(request);
+    if (!authorized) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 403 });
 
-    if (!event?.id || !event?.name) {
-      return NextResponse.json({ success: false, error: "Invalid event payload." }, { status: 400 });
-    }
+    const { id } = await request.json();
+    const event = typeof id === "string" && id ? await getEventById(id) : null;
+    if (!event) return NextResponse.json({ success: false, error: "Event not found" }, { status: 404 });
 
-    notifyAdminsOfSubmission(event).catch((err) =>
-      console.error("[Push Admin Broadcast] Error:", err)
-    );
-
+    after(() => notifyAdminsOfSubmission(event).catch((err) => console.error("[Push Admin Broadcast] Error:", err)));
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error("[Push Admin Broadcast] Error:", err);

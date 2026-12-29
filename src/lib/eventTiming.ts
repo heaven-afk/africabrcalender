@@ -156,3 +156,33 @@ export function isEventOccurrenceLive(
   const clock = getZonedClock(now, getEventTimezone(event));
   return occurrenceDate === clock.date && isEventLive(event, now);
 }
+
+/** The moment a wall-clock time happens in a timezone. The second pass settles daylight-saving changes. */
+function zonedInstant(date: string, minutes: number, timezone: string): Date {
+  const wanted = Date.parse(`${date}T00:00:00Z`) + minutes * 60_000;
+  let instant = wanted;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const clock = getZonedClock(new Date(instant), timezone);
+    instant += wanted - (Date.parse(`${clock.date}T00:00:00Z`) + clock.minutes * 60_000);
+  }
+  return new Date(instant);
+}
+
+/** When the event next starts after a moment. Events with no time count from 9 AM on their first day. */
+export function nextEventStart(event: CalendarEvent, after = new Date()): Date | null {
+  const timezone = getEventTimezone(event);
+  const { startTime } = getEventTimes(event);
+  const minutes = startTime ? timeToMinutes(startTime) : 9 * 60;
+  const today = getZonedClock(after, timezone).date;
+  let date = today > event.startDate ? today : event.startDate;
+
+  for (let checked = 0; checked < 400 && date <= event.endDate; checked += 1, date = addDays(date, 1)) {
+    const active = event.recurrence
+      ? isScrimActiveOnDate(date, event.recurrence, event.startDate, event.endDate)
+      : Boolean(startTime) || date === event.startDate;
+    if (!active) continue;
+    const start = zonedInstant(date, minutes, timezone);
+    if (start > after) return start;
+  }
+  return null;
+}

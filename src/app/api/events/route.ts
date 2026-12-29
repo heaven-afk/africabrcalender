@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { getEvents, isKvConfigured, isSupabaseConfigured } from "@/lib/kv";
 import { getPublicEvents } from "@/lib/publicEvents";
+import { sendDueReminders } from "@/lib/reminders";
 import { EventCategory } from "@/types/event";
 
 // Never cache this route — always read fresh data from file/KV/Supabase
@@ -9,6 +10,9 @@ export const revalidate = 0;
 
 export async function GET(request: NextRequest) {
   try {
+    // Every open calendar asks for events regularly, which doubles as the reminder timer.
+    after(() => sendDueReminders().catch((err) => console.error("[Push Reminders] Error:", err)));
+
     const { searchParams } = new URL(request.url);
     const month = searchParams.get("month") || undefined;
     const categoryParam = searchParams.get("category");
