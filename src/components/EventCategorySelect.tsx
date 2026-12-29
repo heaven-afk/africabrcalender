@@ -29,11 +29,11 @@ export function EventCategorySelect({ value, onChange }: { value: EventCategory;
   return (
     <div className="booking-category" ref={rootRef}>
       <button type="button" className="booking-category__trigger" onClick={() => setOpen((current) => !current)} aria-haspopup="listbox" aria-expanded={open}>
-        <span><SelectedIcon /><span><strong>{selected.label}</strong><small>{selected.description}</small></span></span><ChevronDown />
+        <span data-cat={value}><SelectedIcon /><span><strong>{selected.label}</strong><small>{selected.description}</small></span></span><ChevronDown />
       </button>
       {open && <div className="booking-category__menu" role="listbox">{categories.map((item) => {
         const Icon = item.icon;
-        return <button type="button" role="option" aria-selected={item.value === value} className={item.value === value ? "is-selected" : ""} key={item.value} onClick={() => { onChange(item.value); setOpen(false); }}><Icon /><span><strong>{item.label}</strong><small>{item.description}</small></span>{item.value === value && <CheckCircle2 />}</button>;
+        return <button type="button" role="option" aria-selected={item.value === value} className={item.value === value ? "is-selected" : ""} key={item.value} data-cat={item.value} onClick={() => { onChange(item.value); setOpen(false); }}><Icon /><span><strong>{item.label}</strong><small>{item.description}</small></span>{item.value === value && <CheckCircle2 />}</button>;
       })}</div>}
     </div>
   );

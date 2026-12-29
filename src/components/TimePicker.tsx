@@ -15,7 +15,7 @@ export function TimePicker({value,onChange,placeholder="Choose time",optional=fa
   const apply=(nextHour=hour,nextMinute=minute,nextPeriod=period)=>{const h=Number(nextHour);const m=Number(nextMinute);if(!nextHour||!nextMinute||!nextPeriod||h<1||h>12||m<0||m>59)return;let normalized=h%12;if(nextPeriod==="PM")normalized+=12;onChange(`${String(normalized).padStart(2,"0")}:${String(m).padStart(2,"0")}`);setOpen(false)};
   const toggle=()=>{if(!open){const next=segments(value);setHour(next.hour);setMinute(next.minute);setPeriod(next.period)}setOpen(current=>!current)};
   return <div className={`time-picker time-picker--${align}`} ref={root}>
-    <button type="button" className="time-picker__trigger" onClick={toggle} aria-expanded={open}><Clock3/><span>{value?labelTime(value):placeholder}</span>{value&&optional?<X aria-label="Clear time" onClick={e=>{e.stopPropagation();onChange("")}}/>:<ChevronDown/>}</button>
+    <button type="button" className={`time-picker__trigger ${value ? "" : "is-empty"}`} onClick={toggle} aria-expanded={open}><Clock3/><span>{value?labelTime(value):placeholder}</span>{value&&optional?<X aria-label="Clear time" onClick={e=>{e.stopPropagation();onChange("")}}/>:<ChevronDown/>}</button>
     {open&&<div className="time-picker__menu">
       <header><div><small>{optional ? "Optional end time" : "Event time"}</small><strong>{value ? labelTime(value) : placeholder}</strong></div>{optional&&value&&<button type="button" onClick={()=>{onChange("");setOpen(false)}}>Clear</button>}</header>
       <div className="time-picker__manual"><span>Enter any time</span><div className="time-picker__entry">
@@ -24,7 +24,7 @@ export function TimePicker({value,onChange,placeholder="Choose time",optional=fa
         <input ref={minuteRef} aria-label="Minute" inputMode="numeric" maxLength={2} value={minute} placeholder="--" onFocus={event=>event.currentTarget.select()} onChange={event=>{const next=event.target.value.replace(/\D/g,"").slice(0,2);setMinute(next);if(next.length===2&&Number(next)<=59)periodRef.current?.focus()}} onKeyDown={event=>{if(event.key==="Backspace"&&!minute)hourRef.current?.focus();if(event.key==="Enter")apply()}} />
         <input ref={periodRef} className="time-picker__ampm" aria-label="AM or PM" maxLength={2} value={period} placeholder="AM/PM" onFocus={event=>event.currentTarget.select()} onChange={event=>{const typed=event.target.value.toUpperCase();const next=typed.startsWith("A")?"AM":typed.startsWith("P")?"PM":"";setPeriod(next);if(next)apply(hour,minute,next)}} onKeyDown={event=>{if(event.key==="Backspace"&&!period)minuteRef.current?.focus();if(event.key==="Enter")apply()}} />
       </div></div>
-      <section className="time-picker__quick"><label>Or choose once</label><div>{QUICK_TIMES.map(item=><button type="button" key={item} className={value===item?"is-selected":""} onClick={()=>{onChange(item);setOpen(false)}}><strong>{labelTime(item)}</strong></button>)}</div></section>
+      <section className="time-picker__quick"><label>Common times</label><div>{QUICK_TIMES.map(item=><button type="button" key={item} className={value===item?"is-selected":""} onClick={()=>{onChange(item);setOpen(false)}}><strong>{labelTime(item)}</strong></button>)}</div></section>
     </div>}
   </div>;
 }

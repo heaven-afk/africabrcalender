@@ -2,53 +2,60 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  X, CalendarDays, Clock3, Tv, ExternalLink, AlignLeft,
-  Globe2, Gamepad2, MapPin, Building2, ArrowUpRight,
-  Bell, BellRing, Check, Loader2,
+  Bell, BellRing, Gamepad2, Globe2, Loader2, MapPin, Tv, X,
 } from "lucide-react";
-import { format, parseISO } from "date-fns";
 import { CalendarEvent } from "@/types/event";
-import { CategoryPill } from "./CategoryPill";
 import { OrgLogo } from "./OrgLogo";
 import { ShareButton } from "./ShareButton";
-import { getStreamPlatform } from "@/lib/eventCatalog";
-import { getEventTimingStatus, isEventOccurrenceLive } from "@/lib/eventTiming";
+import { GAME_OPTIONS, getStreamPlatform } from "@/lib/eventCatalog";
+import { categoryOf, clock, dateRange, isDaily, liveLabel, liveLabelOn, startsIn } from "@/lib/schedule";
+import { getEventTimes, getEventTimezone, getEventTimingStatus, getTimezoneLabel, nextEventStart } from "@/lib/eventTiming";
+import { callPushApi, getBrowserSubscription, getPushStatus, subscribeBrowser } from "@/lib/pushClient";
 
 interface EventModalProps { event: CalendarEvent | null; occurrenceDate?: string | null; now: Date; onClose: () => void; }
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const REMINDERS_STORAGE_KEY = "esports_event_reminders";
 
-function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
-  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
-  const raw = atob(base64);
-  return new Uint8Array([...raw].map((c) => c.charCodeAt(0))) as Uint8Array<ArrayBuffer>;
+function readReminders(): string[] {
+  try { return JSON.parse(localStorage.getItem(REMINDERS_STORAGE_KEY) || "[]"); } catch { return []; }
 }
 
-function formatDateRange(event: CalendarEvent) {
-  if (event.recurrence?.daysOfWeek?.length === 7 && event.endDate === "2099-12-31") return "Every day";
-  try {
-    const start = format(parseISO(event.startDate), "MMM d, yyyy");
-    const end = format(parseISO(event.endDate), "MMM d, yyyy");
-    return start === end ? start : `${start} — ${end}`;
-  } catch { return `${event.startDate} — ${event.endDate}`; }
+function rememberReminder(eventId: string, on: boolean) {
+  const others = readReminders().filter((id) => id !== eventId);
+  try { localStorage.setItem(REMINDERS_STORAGE_KEY, JSON.stringify(on ? [...others, eventId] : others)); } catch { /* Storage may be unavailable. */ }
 }
+
+const GameMark = ({ logo }: { logo?: string }) => {
+  const [failed, setFailed] = useState(false);
+  // eslint-disable-next-line @next/next/no-img-element
+  return logo && !failed ? <img src={logo} alt="" onError={() => setFailed(true)} /> : <Gamepad2 aria-hidden="true" />;
+};
 
 export const EventModal: React.FC<EventModalProps> = ({ event, occurrenceDate, now, onClose }) => {
   const [isReminded, setIsReminded] = useState(false);
   const [remindLoading, setRemindLoading] = useState(false);
 
-  // Sync reminder state from localStorage
+  const [remindError, setRemindError] = useState<string | null>(null);
+  const eventId = event?.id;
+
+  // A reminder clears itself once sent, so the server has the last word on one this browser remembers.
   useEffect(() => {
-    if (!event) return;
-    try {
-      const stored = localStorage.getItem(REMINDERS_STORAGE_KEY);
-      const list: string[] = stored ? JSON.parse(stored) : [];
-      setIsReminded(list.includes(event.id));
-    } catch {
-      setIsReminded(false);
-    }
-  }, [event?.id]);
+    setRemindError(null);
+    if (!eventId) return;
+    const remembered = readReminders().includes(eventId);
+    setIsReminded(remembered);
+    if (!remembered) return;
+    let current = true;
+    getBrowserSubscription()
+      .then(async (sub) => Boolean(sub) && (await getPushStatus(sub!.endpoint)).eventIds.includes(eventId))
+      .then((stillOn) => {
+        if (stillOn) return;
+        rememberReminder(eventId, false);
+        if (current) setIsReminded(false);
+      })
+      .catch(() => { /* Offline: keep what this browser remembers. */ });
+    return () => { current = false; };
+  }, [eventId]);
 
   useEffect(() => {
     if (!event) return;
@@ -58,207 +65,101 @@ export const EventModal: React.FC<EventModalProps> = ({ event, occurrenceDate, n
   }, [event, onClose]);
 
   const handleToggleReminder = useCallback(async () => {
-    if (!event || remindLoading) return;
+    if (!eventId || remindLoading) return;
     setRemindLoading(true);
-
+    setRemindError(null);
     try {
-      // 1. Check browser push capability
-      if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-        alert("Push notifications are not supported in this browser.");
-        setRemindLoading(false);
-        return;
+      if ("Notification" in window && await Notification.requestPermission() !== "granted") {
+        throw new Error("Allow notifications in your browser settings to get a reminder.");
       }
-
-      // 2. Request permission if needed
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") {
-        alert("Please allow browser notifications to receive event reminders.");
-        setRemindLoading(false);
-        return;
-      }
-
-      // 3. Register SW and get or create subscription
-      const reg = await navigator.serviceWorker.register("/sw.js");
-      await navigator.serviceWorker.ready;
-
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        const vapidKey =
-          process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
-          "BEmDROyPdokhCQ_7bMM-Z8CLlefcwJwNRQmkhxQpX7OvR8KqshQ97aOnj69GQKScq58nziLj8yKzRtYRMCfxpgw";
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidKey),
-        });
-      }
-
-      const raw = sub.toJSON();
-      const keys = {
-        p256dh: raw.keys?.p256dh || "",
-        auth: raw.keys?.auth || "",
-      };
-
-      const nextState = !isReminded;
-
-      // 4. Update on server
-      await fetch("/api/notifications/remind-event", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          endpoint: sub.endpoint,
-          keys,
-          eventId: event.id,
-          action: nextState ? "add" : "remove",
-        }),
-      });
-
-      // 5. Update localStorage
-      const stored = localStorage.getItem(REMINDERS_STORAGE_KEY);
-      let list: string[] = stored ? JSON.parse(stored) : [];
-      if (nextState) {
-        if (!list.includes(event.id)) list.push(event.id);
-      } else {
-        list = list.filter((id) => id !== event.id);
-      }
-      localStorage.setItem(REMINDERS_STORAGE_KEY, JSON.stringify(list));
-
-      setIsReminded(nextState);
+      const next = !isReminded;
+      const { endpoint, keys } = await subscribeBrowser();
+      await callPushApi("remind-event", { endpoint, keys, eventId, action: next ? "add" : "remove" });
+      rememberReminder(eventId, next);
+      setIsReminded(next);
     } catch (err) {
       console.error("[Event Reminder] Error toggling reminder:", err);
+      setRemindError(err instanceof Error ? err.message : "That didn't save. Please try again.");
     } finally {
       setRemindLoading(false);
     }
-  }, [event, isReminded, remindLoading]);
+  }, [eventId, isReminded, remindLoading]);
 
   if (!event) return null;
-  const primaryLink = event.streamLinks?.[0]?.url || event.location?.websiteUrl;
-  const timezone = event.recurrence?.timezone || event.location?.timezone;
-  const live = occurrenceDate
-    ? isEventOccurrenceLive(event, occurrenceDate, now)
-    : getEventTimingStatus(event, now) === "live";
+  const { icon: CategoryIcon, label: categoryLabel } = categoryOf(event.category);
+  const live = occurrenceDate ? liveLabelOn(event, occurrenceDate, now) : liveLabel(event, now);
+  const about = event.description || event.location?.note;
+  const links = [
+    ...(event.streamLinks || []).map((stream) => {
+      const platform = getStreamPlatform(stream.label, stream.url);
+      return { url: stream.url, label: `Watch on ${platform.value === "Other" ? "stream" : platform.label}`, icon: Tv };
+    }),
+    ...(event.location?.websiteUrl ? [{ url: event.location.websiteUrl, label: "Event website", icon: Globe2 }] : []),
+    ...(event.location?.discordUrl ? [{ url: event.location.discordUrl, label: "Join the Discord", icon: null }] : []),
+  ];
+  const status = getEventTimingStatus(event, now);
+  const repeats = event.recurrence && !isDaily(event) ? `Every ${event.recurrence.daysOfWeek.map((day) => DAYS[day]).join(", ")}` : event.recurrence ? "Every day" : null;
+
+  const state = live ? <b><i className="ec-live-dot" />{live}</b>
+    : status === "past" ? "Ended"
+    : event.recurrence ? null : startsIn(event, now);
+  const dates = dateRange(event);
+  const years = [...new Set([event.startDate.slice(0, 4), event.endDate.slice(0, 4)])].join(" to ");
+  const { startTime, endTime } = getEventTimes(event);
+  const zone = getTimezoneLabel(getEventTimezone(event), now);
+  const gameLogo = GAME_OPTIONS.find((item) => item.value.toLowerCase() === event.game?.trim().toLowerCase())?.logo;
 
   return (
-    <div className="drawer-backdrop animate-fadeIn" onMouseDown={onClose}>
-      <aside className="event-drawer" role="dialog" aria-modal="true" aria-labelledby="event-drawer-title" onMouseDown={(e) => e.stopPropagation()}>
-        <header className="drawer-header">
-          <span>Event details</span>
-          <div className="drawer-header__actions">
-            <ShareButton date={occurrenceDate || event.startDate} eventId={event.id} title={event.name} />
-            <button
-              type="button"
-              onClick={handleToggleReminder}
-              disabled={remindLoading}
-              className={`drawer-header__bell ${isReminded ? "is-active" : ""}`}
-              aria-label={isReminded ? "Reminder is set — click to remove" : "Remind me when event starts"}
-              title={isReminded ? "Reminder is set — click to remove" : "Remind me when event starts"}
-            >
-              {remindLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : isReminded ? <BellRing className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
-            </button>
-            <button onClick={onClose} aria-label="Close event details"><X /></button>
-          </div>
-        </header>
-
-        <div className="event-drawer__body">
-          <div className="event-drawer__identity">
+    <div className="dl-backdrop" onMouseDown={onClose}>
+      <section className="dl-dialog ev-dialog" role="dialog" aria-modal="true" aria-labelledby="event-title" onMouseDown={(e) => e.stopPropagation()}>
+        <button type="button" className="dl-round ev-close" onClick={onClose} aria-label="Close event details"><X aria-hidden="true" /></button>
+        <div className="ev-body">
+          <header className="ev-head">
             <OrgLogo orgName={event.orgName} logoUrl={event.orgLogoUrl} size="lg" />
             <div>
-              <div className="event-drawer__labels"><CategoryPill category={event.category} size="sm" />{live && <span className="view-live-status"><i />Live now</span>}</div>
-              <h2 id="event-drawer-title">{event.name}</h2>
+              <h2 id="event-title">{event.name}</h2>
+              <p><span data-cat={event.category}><CategoryIcon aria-hidden="true" />{categoryLabel}</span> by {event.orgName}</p>
               {event.stage && <p>{event.stage}</p>}
             </div>
+          </header>
+
+          <div className="ev-when">
+            <p><strong>{dates}{dates !== "Every day" && <span> {years}</span>}</strong>{[repeats !== dates && repeats, state].filter(Boolean).map((note, index) => <small key={index}>{note}</small>)}</p>
+            {startTime && <p><strong>{clock(startTime)}</strong><small>{endTime ? `to ${clock(endTime)} ${zone}` : zone}</small></p>}
           </div>
 
-          {/* Event Reminder Action Card */}
-          <div className={`event-reminder-card ${isReminded ? "is-active" : ""}`}>
-            <div className="event-reminder-card__left">
-              <div className="event-reminder-card__icon-wrap">
-                {isReminded ? <BellRing className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
-              </div>
-              <div>
-                <div className="event-reminder-card__title">
-                  {isReminded ? "Reminder active" : "Event reminder"}
-                </div>
-                <p className="event-reminder-card__sub">
-                  {isReminded
-                    ? "You will receive a notification when this event starts"
-                    : "Get notified when this event starts and goes live"}
-                </p>
-              </div>
+          {(event.game || event.region) && (
+            <div className="ev-game">
+              {event.game ? <GameMark key={event.id} logo={gameLogo} /> : <MapPin aria-hidden="true" />}
+              <p><strong>{event.game || event.region}</strong>{event.game && event.region && <small>{event.region}</small>}</p>
             </div>
-            <button
-              type="button"
-              onClick={handleToggleReminder}
-              disabled={remindLoading}
-              className={`event-reminder-card__btn ${isReminded ? "is-active" : ""}`}
-            >
-              {remindLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : isReminded ? (
-                <>
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Reminded</span>
-                </>
-              ) : (
-                <>
-                  <Bell className="w-3.5 h-3.5" />
-                  <span>Remind me</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          <div className="event-facts">
-            <div><span><CalendarDays />Schedule</span><strong>{formatDateRange(event)}</strong></div>
-            {(event.startTime || event.recurrence?.startTime) && <div><span><Clock3 />Time</span><strong>{event.startTime || event.recurrence?.startTime}{(event.endTime || event.recurrence?.endTime) ? `–${event.endTime || event.recurrence?.endTime}` : ""}{timezone ? ` · ${timezone}` : ""}</strong></div>}
-            <div><span><Building2 />Organizer</span><strong>{event.orgName}</strong></div>
-            {event.game && <div><span><Gamepad2 />Game</span><strong>{event.game}</strong></div>}
-            {event.region && <div><span><MapPin />Region</span><strong>{event.region}</strong></div>}
-          </div>
-
-          {(event.description || event.location?.note) && (
-            <section className="drawer-section event-description">
-              <div className="drawer-section__title"><AlignLeft /><span>About this event</span></div>
-              <p>{event.description || event.location.note}</p>
-            </section>
           )}
 
-          {event.recurrence && (
-            <section className="drawer-section">
-              <div className="drawer-section__title"><Clock3 /><span>Recurring schedule</span></div>
-              <p>{event.recurrence.daysOfWeek.map((day) => DAYS[day]).join(", ")}</p>
-              <strong>{event.recurrence.startTime}–{event.recurrence.endTime} · {event.recurrence.timezone || "UTC"}</strong>
-            </section>
-          )}
+          {about && <p className="ev-about">{about}</p>}
 
-          {event.streamLinks?.length > 0 && (
-            <section className="drawer-section">
-              <div className="drawer-section__title"><Tv /><span>Broadcasts</span></div>
-              <div className="drawer-links">
-                {event.streamLinks.map((stream, index) => { const platform = getStreamPlatform(stream.label, stream.url); return (
-                  <a key={index} href={stream.url} target="_blank" rel="noopener noreferrer">
-                    <span>{platform.logo ? <>{/* eslint-disable-next-line @next/next/no-img-element */}<img className="stream-mark" src={platform.logo} alt="" /></> : <Tv />}{platform.label}</span><ExternalLink />
-                  </a>
-                ); })}
-              </div>
-            </section>
-          )}
-
-          {(event.location?.discordUrl || event.location?.websiteUrl) && (
-            <section className="drawer-section">
-              <div className="drawer-section__title"><Globe2 /><span>Official links</span></div>
-              <div className="drawer-links">
-                {event.location.discordUrl && <a href={event.location.discordUrl} target="_blank" rel="noopener noreferrer"><span>{/* eslint-disable-next-line @next/next/no-img-element */}<img className="discord-mark" src="https://cdn.simpleicons.org/discord/5865F2" alt="" /> Discord</span><ExternalLink /></a>}
-                {event.location.websiteUrl && <a href={event.location.websiteUrl} target="_blank" rel="noopener noreferrer"><span><Globe2 /> Website</span><ExternalLink /></a>}
-              </div>
-            </section>
+          {links.length > 0 && (
+            <div className="ev-links">
+              {links.map(({ url, label, icon: Icon }) => (
+                <a key={`${label}-${url}`} href={url} target="_blank" rel="noopener noreferrer">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {Icon ? <Icon aria-hidden="true" /> : <img src="https://cdn.simpleicons.org/discord/f1f3f7" alt="" />}
+                  {label}
+                </a>
+              ))}
+            </div>
           )}
         </div>
-
-        <footer className="drawer-footer">
-          <button onClick={onClose}>Close</button>
-          {primaryLink && <a href={primaryLink} target="_blank" rel="noopener noreferrer">Open official link <ArrowUpRight /></a>}
-        </footer>
-      </aside>
+        {remindError && <p className="ev-error" role="alert">{remindError}</p>}
+        <div className="ev-actions">
+          {(nextEventStart(event, now) || isReminded) && (
+            <button type="button" className={`dl-button ${isReminded ? "" : "dl-button--primary"}`} onClick={handleToggleReminder} disabled={remindLoading} aria-pressed={isReminded}>
+              {remindLoading ? <Loader2 className="animate-spin" aria-hidden="true" /> : isReminded ? <BellRing aria-hidden="true" /> : <Bell aria-hidden="true" />}
+              {isReminded ? "Reminder on" : "Remind me"}
+            </button>
+          )}
+          <ShareButton date={occurrenceDate || event.startDate} eventId={event.id} title={event.name} />
+        </div>
+      </section>
     </div>
   );
 };

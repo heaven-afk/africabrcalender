@@ -1,40 +1,31 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useMemo } from "react";
-import {
-  Search,
-  LayoutGrid,
-  CalendarDays,
-  Calendar,
-  Trophy,
-  X,
-} from "lucide-react";
+import { Search, X } from "lucide-react";
 import { CalendarEvent } from "@/types/event";
-import { ViewMode } from "./Header";
+import { getEventTimingStatus } from "@/lib/eventTiming";
+import { byStart, categoryOf, dateRange, isDaily } from "@/lib/schedule";
+import { ViewMode, VIEWS } from "./CalendarToolbar";
+import { OrgLogo } from "./OrgLogo";
 
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   events: CalendarEvent[];
+  now: Date;
   onViewChange: (v: ViewMode) => void;
   onSelectEvent: (e: CalendarEvent) => void;
 }
 
-const VIEWS = [
-  { id: "grid" as ViewMode, label: "Year", icon: <LayoutGrid className="w-4 h-4" /> },
-  { id: "list" as ViewMode, label: "Agenda", icon: <CalendarDays className="w-4 h-4" /> },
-  { id: "week" as ViewMode, label: "Week", icon: <Calendar className="w-4 h-4" /> },
-  { id: "tournaments" as ViewMode, label: "Events", icon: <Trophy className="w-4 h-4" /> },
-];
-
 type ResultItem =
-  | { kind: "view"; id: ViewMode; label: string; icon: React.ReactNode }
+  | { kind: "view"; id: ViewMode; label: string; icon: React.ElementType }
   | { kind: "event"; event: CalendarEvent };
 
 export const CommandPaletteModal: React.FC<CommandPaletteProps> = ({
   open,
   onClose,
   events,
+  now,
   onViewChange,
   onSelectEvent,
 }) => {
@@ -73,23 +64,33 @@ export const CommandPaletteModal: React.FC<CommandPaletteProps> = ({
         return (
           e.name.toLowerCase().includes(q) ||
           e.orgName.toLowerCase().includes(q) ||
+          (e.game || "").toLowerCase().includes(q) ||
           (e.stage || "").toLowerCase().includes(q) ||
           (e.region || "").toLowerCase().includes(q)
         );
       })
+      .sort((a, b) => {
+        const past = Number(getEventTimingStatus(a, now) === "past") - Number(getEventTimingStatus(b, now) === "past");
+        return past || byStart(a, b);
+      })
       .slice(0, 12)
       .map((e) => ({ kind: "event", event: e }));
 
-    return [...viewResults, ...eventResults];
-  }, [query, events]);
+    return [...eventResults, ...viewResults];
+  }, [query, events, now]);
+
+  const moveCursor = (next: number) => {
+    setCursor(next);
+    requestAnimationFrame(() => listRef.current?.querySelector(".is-cursor")?.scrollIntoView({ block: "nearest", behavior: "instant" }));
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setCursor((c) => Math.min(c + 1, results.length - 1));
+      moveCursor(Math.max(0, Math.min(cursor + 1, results.length - 1)));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setCursor((c) => Math.max(c - 1, 0));
+      moveCursor(Math.max(cursor - 1, 0));
     } else if (e.key === "Enter") {
       const item = results[cursor];
       if (!item) return;
@@ -105,107 +106,46 @@ export const CommandPaletteModal: React.FC<CommandPaletteProps> = ({
 
   if (!open) return null;
 
-  const catColor = (category: string) => {
-    if (category === "ranking") return "text-amber-400";
-    if (category === "tournament") return "text-[#4F7CFF]";
-    if (category === "award") return "text-orange-400";
-    if (category === "podcast") return "text-rose-400";
-    return "text-emerald-400";
-  };
-
-  const hasViewResults = results.some((r) => r.kind === "view");
-  const hasEventResults = results.some((r) => r.kind === "event");
+  const groupOf = (item: ResultItem) => item.kind === "view" ? "Switch view" : getEventTimingStatus(item.event, now) === "past" ? "Past events" : "On now and coming up";
 
   return (
-    <div className="cmd-backdrop animate-fadeIn" onClick={onClose}>
-      <div className="cmd-box animate-scaleIn" onClick={(e) => e.stopPropagation()}>
-        {/* Input */}
-        <div className="cmd-search">
-          <Search className="w-4 h-4 text-[#52525b] shrink-0" />
+    <div className="ec-palette-backdrop" onMouseDown={onClose}>
+      <div className="ec-palette" role="dialog" aria-modal="true" aria-label="Search events" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="ec-palette__search">
+          <Search aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => { setQuery(e.target.value); setCursor(0); }}
             onKeyDown={handleKeyDown}
-            placeholder="Search tournaments, views, regions…"
-            className="flex-1 bg-transparent text-white placeholder-[#52525b] text-sm outline-none"
+            placeholder="Search events, organizers or games"
+            aria-label="Search events"
           />
-          <button onClick={onClose} className="text-[#52525b] hover:text-white transition-colors">
-            <X className="w-4 h-4" />
-          </button>
+          <button type="button" className="dl-close" onClick={onClose} aria-label="Close search"><X aria-hidden="true" /></button>
         </div>
-
-        {/* Results */}
-        <div ref={listRef} className="max-h-96 overflow-y-auto py-1.5">
-          {hasViewResults && (
-            <div>
-              <div className="px-4 py-2 text-xs font-bold tracking-wider uppercase text-[#62626a]">Views</div>
-              {results.map((item, idx) => {
-                if (item.kind !== "view") return null;
-                return (
-                  <button
-                    key={item.id + item.label}
-                    onClick={() => { onViewChange(item.id); onClose(); }}
-                    onMouseEnter={() => setCursor(idx)}
-                    className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm transition-colors ${
-                      idx === cursor ? "bg-white/5 text-white" : "text-[#71717a] hover:bg-white/[0.03] hover:text-white"
-                    }`}
-                  >
-                    <span className="text-[#52525b]">{item.icon}</span>
-                    <span className="font-medium">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {hasEventResults && (
-            <div>
-              <div className="px-4 py-2 text-xs font-bold tracking-wider uppercase text-[#62626a] mt-1">Events</div>
-              {results.map((item, idx) => {
-                if (item.kind !== "event") return null;
-                return (
-                  <button
-                    key={item.event.id}
-                    onClick={() => { onSelectEvent(item.event); onClose(); }}
-                    onMouseEnter={() => setCursor(idx)}
-                    className={`w-full flex items-center gap-3 px-4 py-2.5 transition-colors ${
-                      idx === cursor ? "bg-white/5 text-white" : "text-[#71717a] hover:bg-white/[0.03] hover:text-white"
-                    }`}
-                  >
-                    {item.event.orgLogoUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={item.event.orgLogoUrl} alt={item.event.orgName}
-                        className="w-6 h-6 rounded object-contain bg-black shrink-0"
-                        onError={(e) => { (e.target as HTMLElement).style.display="none"; }}
-                      />
-                    ) : (
-                      <div className="w-6 h-6 rounded bg-[#1c1c20] flex items-center justify-center text-xs font-bold text-[#71717a] shrink-0">
-                        {item.event.orgName.slice(0,2).toUpperCase()}
-                      </div>
-                    )}
-                    <span className="flex-1 text-left text-sm font-medium text-zinc-200 truncate">{item.event.name}</span>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className={`text-xs font-bold uppercase ${catColor(item.event.category)}`}>{item.event.category}</span>
-                      {item.event.region && <span className="text-xs text-[#71717a]">{item.event.region}</span>}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {results.length === 0 && (
-            <div className="px-4 py-8 text-center text-sm text-[#52525b]">No results for &ldquo;{query}&rdquo;</div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="px-4 py-2.5 border-t border-[#27272a] flex items-center gap-3 text-xs text-[#62626a]">
-          <span><span className="kbd">↑↓</span> navigate</span>
-          <span><span className="kbd">↵</span> select</span>
-          <span><span className="kbd">esc</span> close</span>
+        <div className="ec-palette__results" ref={listRef}>
+          {results.map((item, index) => {
+            const group = groupOf(item);
+            const heading = (index === 0 || groupOf(results[index - 1]) !== group) && <h3>{group}</h3>;
+            const row = { type: "button" as const, className: `ec-result ${index === cursor ? "is-cursor" : ""}`, onMouseEnter: () => setCursor(index) };
+            return item.kind === "event" ? (
+              <React.Fragment key={item.event.id}>
+                {heading}
+                <button {...row} onClick={() => { onSelectEvent(item.event); onClose(); }}>
+                  <OrgLogo orgName={item.event.orgName} logoUrl={item.event.orgLogoUrl} size="md" />
+                  <span><strong>{item.event.name}</strong><small>{item.event.orgName}</small></span>
+                  <span data-cat={item.event.category}>{isDaily(item.event) ? "Every day" : dateRange(item.event)}<em>{categoryOf(item.event.category).label}</em></span>
+                </button>
+              </React.Fragment>
+            ) : (
+              <React.Fragment key={item.id}>
+                {heading}
+                <button {...row} onClick={() => { onViewChange(item.id); onClose(); }}><item.icon aria-hidden="true" /><span><strong>{item.label}</strong></span></button>
+              </React.Fragment>
+            );
+          })}
+          {results.length === 0 && <p>Nothing matches &ldquo;{query}&rdquo;</p>}
         </div>
       </div>
     </div>
