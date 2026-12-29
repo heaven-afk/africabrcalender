@@ -1,7 +1,13 @@
 import type { Metadata, Viewport } from "next";
+import { Manrope } from "next/font/google";
 import "./globals.css";
+import "./calendar.css";
+import "./home.css";
+import "./dialogs.css";
 import { AnalyticsTracker } from "@/components/AnalyticsTracker";
 import { IOSInstallPrompt } from "@/components/IOSInstallPrompt";
+
+const manrope = Manrope({ subsets: ["latin"], variable: "--font-manrope", display: "swap" });
 
 const siteUrl = "https://esportscalendar.org";
 const title = "Esports Calendar — Tournaments, Scrims, Rankings & Broadcasts";
@@ -116,7 +122,7 @@ const structuredData = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html lang="en" className={`dark ${manrope.variable}`} suppressHydrationWarning>
       <body suppressHydrationWarning>
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
         <AnalyticsTracker />

@@ -1,11 +1,8 @@
 "use client";
 /* eslint-disable @next/next/no-img-element */
 
-import React, { useState } from "react";
-import {
-  Calendar, Check, ChevronDown, Copy, Download, ExternalLink,
-  RefreshCw, ShieldCheck, Unlink, X,
-} from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Calendar, Check, ChevronDown, Copy, Download, ExternalLink, X } from "lucide-react";
 import { format } from "date-fns";
 import { CalendarEvent } from "@/types/event";
 import { generateICS, getMonthlyExportEvents } from "@/lib/calendarExport";
@@ -18,16 +15,14 @@ interface ExportModalProps {
 }
 
 type ExportScope = "all" | "month";
-type CalendarProvider = "google" | "apple" | "outlook" | "download";
-type SubscriptionProvider = Exclude<CalendarProvider, "download">;
+type SubscriptionProvider = "google" | "apple" | "outlook";
 
 const CALENDAR_ORIGIN = (process.env.NEXT_PUBLIC_SITE_URL || "https://esportscalendar.org").replace(/\/$/, "");
 
-const providerMeta: Record<CalendarProvider, { name: string; logo: string; description: string }> = {
-  google: { name: "Google Calendar", logo: "https://cdn.simpleicons.org/googlecalendar/4285F4", description: "Subscribe with your Google account" },
-  apple: { name: "Apple Calendar", logo: "https://cdn.simpleicons.org/apple/111111", description: "Open a live subscription" },
-  outlook: { name: "Outlook", logo: "/outlook-calendar.svg", description: "Subscribe with Outlook on the web" },
-  download: { name: "Download .ics file", logo: "", description: "A one-time calendar snapshot" },
+const providerMeta: Record<SubscriptionProvider, { name: string; logo: string }> = {
+  google: { name: "Google Calendar", logo: "https://cdn.simpleicons.org/googlecalendar/4285F4" },
+  apple: { name: "Apple Calendar", logo: "https://cdn.simpleicons.org/apple/f1f3f7" },
+  outlook: { name: "Outlook", logo: "/outlook-calendar.svg" },
 };
 
 function downloadICS(content: string, filename: string) {
@@ -62,6 +57,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose, events,
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<SubscriptionProvider | null>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const month = format(currentMonth, "yyyy-MM");
@@ -89,144 +91,100 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose, events,
 
   const copyFeed = async () => {
     await copyText(feedUrl);
-    setNotice("Live calendar feed address copied.");
+    setNotice("Calendar link copied.");
   };
 
   const handleProviderClick = (provider: SubscriptionProvider) => {
-    setSelectedProvider(provider);
+    setSelectedProvider((current) => current === provider ? null : provider);
     setNotice(null);
   };
 
-  const providerInstructions: Record<SubscriptionProvider, { title: string; copy: React.ReactNode; note: string; action: string }> = {
+  const providerInstructions: Record<SubscriptionProvider, { copy: React.ReactNode; note: string; action: string }> = {
     google: {
-      title: "Add the schedule to Google Calendar",
-      copy: <>On a computer, copy the calendar URL below. Then open Google Calendar’s <b>From URL</b> settings, paste it, and select <b>Add calendar</b>.</>,
+      copy: <>On a computer, copy the calendar link below. Then open Google Calendar’s <b>From URL</b> settings, paste it, and select <b>Add calendar</b>.</>,
       note: "Google does not allow new URL subscriptions in its Android, iPhone or iPad app. Add it once from a computer browser and it will then appear in the mobile app.",
       action: "Open From URL settings",
     },
     apple: {
-      title: "Add the schedule to Apple Calendar",
-      copy: <>Copy the calendar URL as a backup, then continue to Apple Calendar and confirm that you want to subscribe.</>,
+      copy: <>Copy the calendar link as a backup, then continue to Apple Calendar and confirm that you want to subscribe.</>,
       note: "This creates a live subscription, so later event changes can refresh in Apple Calendar.",
       action: "Continue to Apple Calendar",
     },
     outlook: {
-      title: "Add the schedule to Outlook",
-      copy: <>Copy the calendar URL as a backup, then continue to Outlook and confirm the calendar name and subscription.</>,
+      copy: <>Copy the calendar link as a backup, then continue to Outlook and confirm the calendar name and subscription.</>,
       note: "Outlook controls how often subscribed calendars refresh, so updates may not appear immediately.",
       action: "Continue to Outlook",
     },
   };
 
+  const pickScope = (next: ExportScope) => { setScope(next); setNotice(null); };
+
   return (
-    <div className="calendar-modal-backdrop" onClick={onClose}>
-      <div className="calendar-dialog" role="dialog" aria-modal="true" aria-labelledby="calendar-dialog-title" onClick={(event) => event.stopPropagation()}>
-        <header className="calendar-dialog__header">
-          <span className="calendar-dialog__icon"><Calendar /></span>
-          <div>
-            <span className="calendar-dialog__eyebrow">Calendar subscription</span>
-            <h2 id="calendar-dialog-title">Follow the schedule</h2>
-            <p>Keep upcoming events in the calendar you already use.</p>
-          </div>
-          <button onClick={onClose} className="calendar-dialog__close" aria-label="Close calendar options"><X /></button>
+    <div className="dl-backdrop" onMouseDown={onClose}>
+      <div className="dl-dialog" role="dialog" aria-modal="true" aria-labelledby="calendar-dialog-title" onMouseDown={(event) => event.stopPropagation()}>
+        <header className="dl-head">
+          <div><h2 id="calendar-dialog-title">Add to your calendar</h2><p>Events stay up to date in the app you already use.</p></div>
+          <button type="button" onClick={onClose} className="dl-close" aria-label="Close calendar options"><X /></button>
         </header>
 
-        <div className="calendar-dialog__body">
-          <section className="calendar-step">
-            <header className="calendar-step__heading"><div><h3>Schedule</h3><p>Follow everything, or keep the subscription limited to the current month.</p></div></header>
-            <div className="calendar-scope-grid">
-              <button type="button" onClick={() => { setScope("all"); setNotice(null); setSelectedProvider(null); }} className={scope === "all" ? "is-selected" : ""}>
-                <span><RefreshCw /></span><div><strong>Full schedule</strong><small>All current and future events</small></div>{scope === "all" && <Check />}
-              </button>
-              <button type="button" onClick={() => { setScope("month"); setNotice(null); setSelectedProvider(null); }} className={scope === "month" ? "is-selected" : ""}>
-                <span><Calendar /></span><div><strong>{monthLabel}</strong><small>Only this month’s schedule</small></div>{scope === "month" && <Check />}
-              </button>
-            </div>
-          </section>
+        <div className="dl-dialog__body">
+          <div className="exp-scope" role="group" aria-label="What to add">
+            <button type="button" aria-pressed={scope === "all"} onClick={() => pickScope("all")}>Full schedule</button>
+            <button type="button" aria-pressed={scope === "month"} onClick={() => pickScope("month")}>{monthLabel} only</button>
+          </div>
 
-          <section className="calendar-step">
-            <header className="calendar-step__heading"><div><h3>Calendar app</h3><p>Subscriptions stay connected when event details change.</p></div></header>
-            <div className="calendar-provider-grid">
-              {(["google", "apple", "outlook"] as SubscriptionProvider[]).map((provider) => {
-                const meta = providerMeta[provider];
-                return (
-                  <React.Fragment key={provider}>
-                    <button
-                      onClick={() => handleProviderClick(provider)}
-                      data-analytics-event="calendar_provider_selected"
-                      data-analytics-label={provider}
-                      type="button"
-                      aria-expanded={selectedProvider === provider}
-                      className={`calendar-provider calendar-provider--${provider}${selectedProvider === provider ? " is-selected" : ""}`}
-                    >
-                      <span className="calendar-provider__mark"><img src={meta.logo} alt="" aria-hidden="true" /></span>
-                      <span><strong>{meta.name}</strong><small>{meta.description}</small></span>
-                      <ChevronDown className="calendar-provider__action" />
-                    </button>
-                    {selectedProvider === provider && (
-                      <div className="calendar-provider-setup" role="region" aria-live="polite">
-                        <img src={meta.logo} alt="" aria-hidden="true" />
-                        <div>
-                          <strong>{providerInstructions[provider].title}</strong>
-                          <p>{providerInstructions[provider].copy}</p>
-                          <small>{providerInstructions[provider].note}</small>
-                          <div className="calendar-provider-setup__actions">
-                            <button type="button" onClick={copyFeed}><Copy />Copy calendar URL</button>
-                            <a
-                              href={providerLinks[provider]}
-                              target={provider === "apple" ? undefined : "_blank"}
-                              rel="noopener noreferrer"
-                              data-analytics-event="calendar_subscription_open"
-                              data-analytics-label={provider}
-                              className={provider === "google" ? "calendar-provider-setup__google-link" : undefined}
-                            >
-                              {providerInstructions[provider].action}<ExternalLink />
-                            </a>
-                            {provider === "google" && (
-                              <span className="calendar-provider-setup__mobile-limit"><Calendar />Use a computer to continue</span>
-                            )}
-                          </div>
-                        </div>
+          <div className="exp-list">
+            {(["google", "apple", "outlook"] as SubscriptionProvider[]).map((provider) => {
+              const meta = providerMeta[provider];
+              const opened = selectedProvider === provider;
+              return (
+                <div key={provider} className={opened ? "is-open" : undefined}>
+                  <button type="button" onClick={() => handleProviderClick(provider)} aria-expanded={opened} data-analytics-event="calendar_provider_selected" data-analytics-label={provider}>
+                    <img src={meta.logo} alt="" /><strong>{meta.name}</strong><ChevronDown aria-hidden="true" />
+                  </button>
+                  {opened && (
+                    <div className="exp-setup">
+                      <p>{providerInstructions[provider].copy}</p>
+                      <small>{providerInstructions[provider].note}</small>
+                      <div>
+                        <button type="button" className="dl-button" onClick={copyFeed}><Copy aria-hidden="true" />Copy link</button>
+                        <a
+                          href={providerLinks[provider]}
+                          target={provider === "apple" ? undefined : "_blank"}
+                          rel="noopener noreferrer"
+                          data-analytics-event="calendar_subscription_open"
+                          data-analytics-label={provider}
+                          className={`dl-button dl-button--primary ${provider === "google" ? "exp-desktop-only" : ""}`}
+                        >{providerInstructions[provider].action}<ExternalLink aria-hidden="true" /></a>
+                        {provider === "google" && <span className="exp-touch-only"><Calendar aria-hidden="true" />Use a computer to continue</span>}
                       </div>
-                    )}
-                  </React.Fragment>
-                );
-              })}
-            </div>
-            <button type="button" onClick={handleDownload} data-analytics-event="calendar_download" data-analytics-label={scope} className="calendar-download-fallback">
-              <span><Download /></span><div><strong>{providerMeta.download.name}</strong><small>{providerMeta.download.description} — it will not update automatically.</small></div><Download />
-            </button>
-          </section>
-
-          {notice && <div className="calendar-export-notice" role="status"><Check /><span>{notice}</span></div>}
-
-          <section className="calendar-step calendar-step--guide">
-            <header className="calendar-step__heading"><div><h3>About subscriptions</h3><p>Syncing and removal stay under your control.</p></div></header>
-            <div className="calendar-guide-list">
-              <details open>
-                <summary><span><RefreshCw />How syncing works</span><ChevronDown /></summary>
-                <div className="calendar-guide-copy">
-                  <p><strong>Subscriptions stay current.</strong> If an event’s date, time or details change here, your calendar receives the update automatically.</p>
-                  <p><strong>Refreshes are not instant.</strong> Google, Apple and Outlook decide when to check for changes, so an update can take several hours to appear.</p>
-                  <p><strong>Downloads are snapshots.</strong> A downloaded .ics file never receives later changes; choose a provider subscription for automatic updates.</p>
-                  <p><strong>If your calendar does not open,</strong> use Copy feed below and paste the address into your calendar app’s “Subscribe from URL” option.</p>
+                    </div>
+                  )}
                 </div>
-              </details>
-              <details>
-                <summary><span><Unlink />How to unsubscribe</span><ChevronDown /></summary>
-                <div className="calendar-unsubscribe-list">
-                  <div><b><img src={providerMeta.google.logo} alt="" aria-hidden="true" /></b><p><strong>Google Calendar</strong><span>Open calendar settings, select the subscribed calendar, then choose Remove calendar → Unsubscribe.</span></p></div>
-                  <div><b><img src={providerMeta.apple.logo} alt="" aria-hidden="true" /></b><p><strong>Apple Calendar</strong><span>Open Calendars, tap or right-click the subscription, then choose Unsubscribe or Delete.</span></p></div>
-                  <div><b><img src={providerMeta.outlook.logo} alt="" aria-hidden="true" /></b><p><strong>Outlook</strong><span>Open the subscribed calendar’s menu or settings, then choose Remove or Delete calendar.</span></p></div>
-                </div>
-              </details>
+              );
+            })}
+            <div>
+              <button type="button" onClick={handleDownload} data-analytics-event="calendar_download" data-analytics-label={scope}>
+                <Download aria-hidden="true" /><strong>Download a file</strong><small>Won’t update later</small>
+              </button>
             </div>
-          </section>
+          </div>
 
-          <footer className="calendar-dialog__footer">
-            <div><ShieldCheck /><span><strong>Read-only and private</strong><small>Subscribing never gives us access to your calendar account.</small></span></div>
-            <button type="button" onClick={copyFeed}><Copy />Copy feed</button>
-          </footer>
+          <div className="exp-help">
+            <details>
+              <summary>How updates work<ChevronDown aria-hidden="true" /></summary>
+              <p>When an event’s date, time or details change here, your calendar picks it up by itself. Google, Apple and Outlook decide how often they check, so it can take several hours.</p>
+              <p>A downloaded .ics file is a one-time copy and never changes.</p>
+              <p>If your calendar doesn’t open, copy the link and paste it into your calendar app’s “Subscribe from URL” option.</p>
+            </details>
+            <details>
+              <summary>How to unsubscribe<ChevronDown aria-hidden="true" /></summary>
+              <p><b>Google Calendar</b> Open calendar settings, select this calendar, then choose Remove calendar and Unsubscribe.</p>
+              <p><b>Apple Calendar</b> Open Calendars, tap or right-click the subscription, then choose Unsubscribe or Delete.</p>
+              <p><b>Outlook</b> Open the calendar’s menu or settings, then choose Remove or Delete calendar.</p>
+            </details>
+          </div>
+          <p className="exp-note" role="status">{notice ? <><Check aria-hidden="true" />{notice}</> : "Subscribing never gives us access to your calendar account."}</p>
         </div>
       </div>
     </div>

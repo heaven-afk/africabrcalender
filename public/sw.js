@@ -47,6 +47,7 @@ self.addEventListener("notificationclick", (event) => {
 
 // Re-subscribe if browser rotates push keys
 self.addEventListener("pushsubscriptionchange", (event) => {
+  if (!event.oldSubscription) return;
   event.waitUntil(
     self.registration.pushManager
       .subscribe(event.oldSubscription.options)
@@ -55,11 +56,9 @@ self.addEventListener("pushsubscriptionchange", (event) => {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            oldEndpoint: event.oldSubscription.endpoint,
             endpoint: newSubscription.endpoint,
-            keys: {
-              p256dh: btoa(String.fromCharCode(...new Uint8Array(newSubscription.getKey("p256dh")))),
-              auth: btoa(String.fromCharCode(...new Uint8Array(newSubscription.getKey("auth")))),
-            },
+            keys: newSubscription.toJSON().keys,
           }),
         });
       })

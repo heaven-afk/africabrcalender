@@ -1,15 +1,10 @@
 import { NextResponse } from "next/server";
+import { getVapidConfig, isVapidConfigured } from "@/lib/push";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const DEFAULT_VAPID_PUBLIC_KEY = "BEmDROyPdokhCQ_7bMM-Z8CLlefcwJwNRQmkhxQpX7OvR8KqshQ97aOnj69GQKScq58nziLj8yKzRtYRMCfxpgw";
-
+// canSend is true only when the server holds the private key that matches this public key.
 export async function GET() {
-  const publicKey =
-    process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
-    process.env.VAPID_PUBLIC_KEY ||
-    DEFAULT_VAPID_PUBLIC_KEY;
-
-  return NextResponse.json({ publicKey });
+  return NextResponse.json({ publicKey: getVapidConfig().publicKey, canSend: isVapidConfigured() });
 }

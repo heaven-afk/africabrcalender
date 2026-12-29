@@ -1,0 +1,14 @@
+# Backup timer for event reminders. Visits to the site trigger the same check,
+# and each reminder can only be sent once, so running both is safe.
+name: Event reminders
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: curl --fail --silent --show-error --location --max-time 60 https://esportscalendar.org/api/notifications/reminders

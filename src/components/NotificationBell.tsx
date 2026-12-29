@@ -7,26 +7,10 @@ import {
   Trophy, Crosshair, Medal, Award, Mic2, AlertCircle, Share,
 } from "lucide-react";
 import { EventCategory } from "@/types/event";
+import { callPushApi, getBrowserSubscription, getPushStatus, subscribeBrowser } from "@/lib/pushClient";
 
 type PermissionState = "default" | "granted" | "denied";
 type SubState = "idle" | "subscribed" | "denied" | "loading";
-
-const FALLBACK_VAPID_PUBLIC_KEY =
-  "BEmDROyPdokhCQ_7bMM-Z8CLlefcwJwNRQmkhxQpX7OvR8KqshQ97aOnj69GQKScq58nziLj8yKzRtYRMCfxpgw";
-
-async function getVapidPublicKey(): Promise<string> {
-  if (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) {
-    return process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-  }
-  try {
-    const res = await fetch("/api/notifications/vapid-public-key");
-    const json = await res.json();
-    if (json.publicKey) return json.publicKey;
-  } catch {
-    // fallback
-  }
-  return FALLBACK_VAPID_PUBLIC_KEY;
-}
 
 const CATEGORY_OPTIONS: { id: EventCategory; label: string; icon: React.ElementType }[] = [
   { id: "tournament", label: "Tournaments", icon: Trophy },
@@ -35,24 +19,6 @@ const CATEGORY_OPTIONS: { id: EventCategory; label: string; icon: React.ElementT
   { id: "award",      label: "Awards",       icon: Award },
   { id: "podcast",    label: "Talks",        icon: Mic2 },
 ];
-
-function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
-  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
-  const raw = atob(base64);
-  return new Uint8Array([...raw].map((c) => c.charCodeAt(0))) as Uint8Array<ArrayBuffer>;
-}
-
-function subToJson(sub: PushSubscription) {
-  const raw = sub.toJSON();
-  return {
-    endpoint: sub.endpoint,
-    keys: {
-      p256dh: raw.keys?.p256dh ?? "",
-      auth: raw.keys?.auth ?? "",
-    },
-  };
-}
 
 interface NotificationBellProps {
   /** Pass true when rendered inside the /admin route */
@@ -97,20 +63,18 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ isAdmin = fa
       return;
     }
 
-    if ("serviceWorker" in navigator && "PushManager" in window) {
-      navigator.serviceWorker.getRegistration().then((reg) => {
-        if (!reg) return;
-        reg.pushManager.getSubscription().then((sub) => {
-          if (sub) {
-            endpointRef.current = sub.endpoint;
-            setState("subscribed");
-          }
-        });
-      });
-    }
+    getBrowserSubscription().then(async (sub) => {
+      if (!sub) return;
+      endpointRef.current = sub.endpoint;
+      const status = await getPushStatus(sub.endpoint);
+      if (isAdmin ? !status.isAdmin : !status.subscribed || (status.remindersOnly && !status.isAdmin)) return;
+      setCategories(status.categories as EventCategory[]);
+      setAllEvents(status.categories.length === 0);
+      setState("subscribed");
+    }).catch((err) => console.error("[Push] Status error:", err));
 
     return () => window.removeEventListener("resize", checkMobile);
-  }, []);
+  }, [isAdmin]);
 
   // Close panel on outside click
   useEffect(() => {
@@ -153,32 +117,9 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ isAdmin = fa
         return;
       }
 
-      if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-        throw new Error("Push notifications require Service Worker support.");
-      }
-
-      const vapidKey = await getVapidPublicKey();
-      if (!vapidKey) throw new Error("Push server public key is unavailable.");
-
-      const reg = await navigator.serviceWorker.register("/sw.js");
-      await navigator.serviceWorker.ready;
-
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidKey),
-        });
-      }
-
-      endpointRef.current = sub.endpoint;
-      const { endpoint, keys } = subToJson(sub);
-
-      await fetch("/api/notifications/subscribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ endpoint, keys, categories: [], isAdmin }),
-      });
+      const { endpoint, keys } = await subscribeBrowser();
+      endpointRef.current = endpoint;
+      await callPushApi("subscribe", { endpoint, keys, categories: [], isAdmin });
 
       setState("subscribed");
     } catch (err: any) {
@@ -192,15 +133,8 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ isAdmin = fa
     if (!endpointRef.current) return;
 
     try {
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
-      await sub?.unsubscribe();
-
-      await fetch("/api/notifications/unsubscribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ endpoint: endpointRef.current }),
-      });
+      await callPushApi("unsubscribe", { endpoint: endpointRef.current });
+      await (await getBrowserSubscription())?.unsubscribe();
 
       endpointRef.current = null;
       setState("idle");
@@ -208,25 +142,24 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ isAdmin = fa
       setAllEvents(true);
     } catch (err) {
       console.error("[Push] Unsubscribe error:", err);
+      setErrorMsg("Notifications are still on. Please try again.");
     }
   }, []);
 
   const savePreferences = useCallback(async () => {
     if (!endpointRef.current) return;
     setSaving(true);
+    setErrorMsg(null);
 
     const selectedCategories = allEvents ? [] : categories;
 
     try {
-      await fetch("/api/notifications/subscribe", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ endpoint: endpointRef.current, categories: selectedCategories }),
-      });
+      await callPushApi("subscribe", { endpoint: endpointRef.current, categories: selectedCategories }, "PATCH");
       setSavedTick(true);
       setTimeout(() => { setSavedTick(false); setSettingsOpen(false); }, 1000);
     } catch (err) {
       console.error("[Push] Preferences save error:", err);
+      setErrorMsg("Your choices weren't saved. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -243,7 +176,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ isAdmin = fa
   const panelContent = (
     <>
       <header className="notif-panel__header">
-        <span>{isAdmin ? "Admin Alerts" : "Notifications"}</span>
+        <span>{isAdmin ? "Admin alerts" : "Notifications"}</span>
         <button onClick={() => setSettingsOpen(false)} aria-label="Close notification settings"><X /></button>
       </header>
 
@@ -293,7 +226,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ isAdmin = fa
                 : "Receive push notifications for tournament schedules, match times, and live games."}
             </p>
             {errorMsg && (
-              <p className="text-xs text-red-400 leading-snug">{errorMsg}</p>
+              <p className="notif-panel__error" role="alert">{errorMsg}</p>
             )}
             <button
               type="button"
@@ -301,7 +234,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ isAdmin = fa
               onClick={register}
               disabled={state === "loading"}
             >
-              {state === "loading" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bell className="w-4 h-4" />}
+              {state === "loading" ? <Loader2 className="animate-spin" /> : <Bell />}
               <span>{state === "loading" ? "Enabling…" : "Enable notifications"}</span>
             </button>
           </div>
@@ -314,7 +247,8 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ isAdmin = fa
               </p>
             ) : (
               <>
-                <div
+                <button
+                  type="button"
                   className={`notif-master-toggle ${allEvents ? "is-active" : ""}`}
                   onClick={() => {
                     setAllEvents((prev) => {
@@ -325,41 +259,19 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ isAdmin = fa
                   }}
                   role="switch"
                   aria-checked={allEvents}
-                  tabIndex={0}
                 >
-                  <div className="notif-master-toggle__info">
-                    <span className="notif-master-toggle__label">All events</span>
-                    <span className="notif-master-toggle__sub">Notify me about everything</span>
-                  </div>
-                  <div className={`notif-switch ${allEvents ? "is-on" : ""}`}>
-                    <div className="notif-switch__thumb" />
-                  </div>
-                </div>
+                  <span className="notif-master-toggle__info"><strong>All events</strong><small>{allEvents ? "Turn off to choose types" : "Choose what you hear about"}</small></span>
+                  <i className={`notif-switch ${allEvents ? "is-on" : ""}`} />
+                </button>
 
                 {!allEvents && (
                   <div className="notif-categories">
-                    <span className="notif-categories__section-title">Filter by category</span>
                     {CATEGORY_OPTIONS.map(({ id, label, icon: Icon }) => {
                       const active = categories.includes(id);
                       return (
-                        <div
-                          key={id}
-                          className={`notif-cat-row ${active ? "is-active" : ""}`}
-                          onClick={() => toggleCategory(id)}
-                          role="switch"
-                          aria-checked={active}
-                          tabIndex={0}
-                        >
-                          <div className="notif-cat-row__left">
-                            <div className={`notif-cat-row__icon ${active ? "is-active" : ""}`}>
-                              <Icon aria-hidden="true" />
-                            </div>
-                            <span className="notif-cat-row__name">{label}</span>
-                          </div>
-                          <div className={`notif-switch ${active ? "is-on" : ""}`}>
-                            <div className="notif-switch__thumb" />
-                          </div>
-                        </div>
+                        <button type="button" key={id} data-cat={id} className="notif-cat-row" onClick={() => toggleCategory(id)} role="switch" aria-checked={active}>
+                          <Icon aria-hidden="true" /><span>{label}</span><i className={`notif-switch ${active ? "is-on" : ""}`} />
+                        </button>
                       );
                     })}
                   </div>
@@ -407,7 +319,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ isAdmin = fa
         }
         title={
           state === "subscribed" ? "Notification settings" :
-          state === "denied"     ? "Notifications blocked — click for help" :
+          state === "denied"     ? "Notifications are blocked. Open for help" :
           "Enable notifications"
         }
       >

@@ -1,21 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { authorizeAdminRequest } from "@/lib/adminAuth";
+import { getPushClient } from "@/lib/push";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-
-function getClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false } });
-}
 
 // POST — save or update a subscription, PATCH — update categories only
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { endpoint, keys, categories = [], isAdmin = false } = body;
+    const { endpoint, keys, categories = [], isAdmin = false, oldEndpoint } = body;
 
     if (!endpoint || !keys?.p256dh || !keys?.auth) {
       return NextResponse.json(
@@ -24,12 +18,31 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const client = getClient();
+    // Admin alerts show submissions that are not public yet.
+    if (isAdmin && !(await authorizeAdminRequest(request)).authorized) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 403 });
+    }
+
+    const client = getPushClient();
     if (!client) {
       return NextResponse.json(
         { success: false, error: "Database not configured." },
         { status: 503 }
       );
+    }
+
+    // The browser replaced its address: move the saved choices and reminders over to the new one.
+    if (typeof oldEndpoint === "string" && oldEndpoint) {
+      const { data, error } = await client
+        .from("push_subscriptions")
+        .update({ endpoint, p256dh: keys.p256dh, auth: keys.auth })
+        .eq("endpoint", oldEndpoint)
+        .select("endpoint");
+      if (error) {
+        console.error("[Push Subscribe] Move error:", error);
+        return NextResponse.json({ success: false, error: "Failed to save subscription." }, { status: 500 });
+      }
+      return NextResponse.json({ success: data.length > 0 }, { status: data.length ? 200 : 404 });
     }
 
     const { error } = await client.from("push_subscriptions").upsert(
@@ -69,17 +82,18 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const client = getClient();
+    const client = getPushClient();
     if (!client) {
       return NextResponse.json({ success: false, error: "Database not configured." }, { status: 503 });
     }
 
-    const { error } = await client
+    const { data, error } = await client
       .from("push_subscriptions")
-      .update({ categories, last_seen_at: new Date().toISOString() })
-      .eq("endpoint", endpoint);
+      .update({ categories })
+      .eq("endpoint", endpoint)
+      .select("endpoint");
 
-    if (error) {
+    if (error || !data.length) {
       console.error("[Push Subscribe PATCH] Update error:", error);
       return NextResponse.json({ success: false, error: "Failed to update preferences." }, { status: 500 });
     }

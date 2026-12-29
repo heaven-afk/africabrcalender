@@ -1,59 +1,44 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  CalendarDays,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  LayoutGrid,
-  Search,
-  SlidersHorizontal,
-  X,
-} from "lucide-react";
+import { X } from "lucide-react";
 
 interface WalkthroughModalProps {
   open: boolean;
   onClose: () => void;
 }
 
+/** Each step points at the first of its targets that is on screen. */
 const STEPS = [
   {
-    target: '[data-tour="views"]',
-    eyebrow: "Choose your view",
-    title: "The same schedule, your way",
-    body: "Move between the full year, agenda, week and event-series views. Your filters stay with you while you switch.",
-    icon: LayoutGrid,
+    targets: ['[data-tour="views"]'],
+    title: "Pick your view",
+    body: "See the schedule by month, week or year, or as one running agenda. Your filters stay on when you switch.",
   },
   {
-    target: '[data-tour="search"]',
-    eyebrow: "Find anything",
-    title: "Jump straight to an event",
-    body: "Search events from here. On desktop, Ctrl+K or ⌘K opens the same quick search without reaching for the mouse.",
-    icon: Search,
+    targets: ['[data-tour="search"]'],
+    title: "Find any event",
+    body: "Search by event, organizer or game. On a computer, Ctrl K or ⌘K opens it too.",
   },
   {
-    target: '[data-tour="filters"]',
-    eyebrow: "Shape the schedule",
-    title: "Filter without losing context",
-    body: "Combine event types, games, esports regions and timing. Every selected filter updates all calendar views together.",
-    icon: SlidersHorizontal,
+    targets: ['[data-tour="filters"]'],
+    title: "Follow what you play",
+    body: "Choose the event types, games and regions you care about, and every view updates to match.",
   },
   {
-    target: '[data-tour="schedule"]',
-    eyebrow: "Explore the calendar",
-    title: "Open a day, then an event",
-    body: "Select any marked day to see its schedule. Event colours identify the category; open an event for times, game, streams and full details.",
-    icon: CalendarDays,
+    targets: [".hm-day.is-today:not(.is-outside)", ".hm-day:not(.is-outside)", '[data-tour="schedule"]'],
+    title: "Open a day or an event",
+    body: "Each logo is an event, and the dot on it shows its type. Pick a day to see everything on it, or an event for its details.",
   },
   {
-    target: '[data-tour="export"]',
-    eyebrow: "Take it with you",
-    title: "Add the schedule to your calendar",
-    body: "Download the full schedule or just the month you are viewing as an .ics file for Google, Apple or Outlook Calendar.",
-    icon: Download,
+    targets: ['[data-tour="export"]'],
+    title: "Add it to your calendar",
+    body: "Send the schedule to Google, Apple or Outlook Calendar, and new events will show up there too.",
   },
-] as const;
+];
+
+const GAP = 14;
+const CARD_ROOM = 240;
 
 type SpotlightRect = { top: number; left: number; width: number; height: number };
 
@@ -61,26 +46,31 @@ export const WalkthroughModal: React.FC<WalkthroughModalProps> = ({ open, onClos
   const [step, setStep] = useState(0);
   const [spotlight, setSpotlight] = useState<SpotlightRect | null>(null);
   const current = STEPS[step];
-  const CurrentIcon = current.icon;
   const isLast = step === STEPS.length - 1;
 
   const getVisibleTarget = useCallback(() => {
-    return Array.from(document.querySelectorAll<HTMLElement>(current.target)).find((element) => {
-      const rect = element.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && window.getComputedStyle(element).visibility !== "hidden";
-    }) ?? null;
-  }, [current.target]);
+    for (const selector of current.targets) {
+      const match = Array.from(document.querySelectorAll<HTMLElement>(selector)).find((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && window.getComputedStyle(element).visibility !== "hidden";
+      });
+      if (match) return match;
+    }
+    return null;
+  }, [current.targets]);
 
   const measureTarget = useCallback(() => {
     const target = getVisibleTarget();
     if (!target) { setSpotlight(null); return; }
     const rect = target.getBoundingClientRect();
     const pad = window.innerWidth <= 760 ? 5 : 7;
+    const top = Math.max(6, rect.top - pad);
+    const left = Math.max(6, rect.left - pad);
     setSpotlight({
-      top: Math.max(6, rect.top - pad),
-      left: Math.max(6, rect.left - pad),
-      width: Math.min(window.innerWidth - 12, rect.width + pad * 2),
-      height: Math.min(window.innerHeight - 12, rect.height + pad * 2),
+      top,
+      left,
+      width: Math.min(window.innerWidth - 6, rect.right + pad) - left,
+      height: Math.min(window.innerHeight - 6, rect.bottom + pad) - top,
     });
   }, [getVisibleTarget]);
 
@@ -94,7 +84,8 @@ export const WalkthroughModal: React.FC<WalkthroughModalProps> = ({ open, onClos
     if (target) {
       const rect = target.getBoundingClientRect();
       const obscured = rect.top < 8 || rect.bottom > window.innerHeight - 230;
-      if (obscured) target.scrollIntoView({ behavior: "smooth", block: "center" });
+      const pinned = target.closest(".hm-tabs, .hm-header");
+      if (obscured && !pinned) target.scrollIntoView({ behavior: "smooth", block: "center" });
     }
     measureTarget();
     const settle = window.setTimeout(measureTarget, 380);
@@ -105,7 +96,7 @@ export const WalkthroughModal: React.FC<WalkthroughModalProps> = ({ open, onClos
       window.removeEventListener("resize", measureTarget);
       window.removeEventListener("scroll", measureTarget, true);
     };
-  }, [current.target, getVisibleTarget, measureTarget, open]);
+  }, [getVisibleTarget, measureTarget, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -120,14 +111,19 @@ export const WalkthroughModal: React.FC<WalkthroughModalProps> = ({ open, onClos
 
   if (!open) return null;
 
-  const cardStyle: React.CSSProperties = spotlight && typeof window !== "undefined" && window.innerWidth > 760
-    ? {
-        left: Math.min(Math.max(16, spotlight.left), window.innerWidth - 376),
-        top: spotlight.top + spotlight.height + 14 + 245 < window.innerHeight
-          ? spotlight.top + spotlight.height + 14
-          : Math.max(16, spotlight.top - 259),
-      }
-    : {};
+  // Below the target where there is room, otherwise above it. Phones keep the card at the bottom unless it would cover the target.
+  const cardStyle: React.CSSProperties = {};
+  if (spotlight) {
+    const end = spotlight.top + spotlight.height;
+    const above = Math.max(12, window.innerHeight - spotlight.top + GAP);
+    if (window.innerWidth <= 760) {
+      if (end > window.innerHeight - CARD_ROOM && spotlight.top > CARD_ROOM) cardStyle.bottom = above;
+    } else {
+      cardStyle.left = Math.min(Math.max(16, spotlight.left), window.innerWidth - 376);
+      if (end + GAP + CARD_ROOM < window.innerHeight) cardStyle.top = end + GAP;
+      else cardStyle.bottom = spotlight.top > CARD_ROOM ? above : 24;
+    }
+  }
 
   return (
     <div className="product-tour" role="dialog" aria-modal="true" aria-label="Calendar walkthrough">
@@ -141,20 +137,15 @@ export const WalkthroughModal: React.FC<WalkthroughModalProps> = ({ open, onClos
             left: spotlight.left,
             width: spotlight.width,
             height: spotlight.height,
+            borderRadius: spotlight.height < 80 ? 999 : 26,
           }}
           aria-hidden="true"
         />
       )}
 
       <section className="product-tour__card" style={cardStyle}>
-        <header className="product-tour__header">
-          <div className="product-tour__step-icon"><CurrentIcon aria-hidden="true" /></div>
-          <span>{step + 1} of {STEPS.length}</span>
-          <button onClick={onClose} aria-label="Close walkthrough"><X aria-hidden="true" /></button>
-        </header>
-
-        <div className="product-tour__copy">
-          <small>{current.eyebrow}</small>
+        <button type="button" className="dl-round" onClick={onClose} aria-label="Close walkthrough"><X aria-hidden="true" /></button>
+        <div aria-live="polite">
           <h2>{current.title}</h2>
           <p>{current.body}</p>
         </div>
@@ -163,19 +154,15 @@ export const WalkthroughModal: React.FC<WalkthroughModalProps> = ({ open, onClos
           <div className="product-tour__progress" aria-label={`Step ${step + 1} of ${STEPS.length}`}>
             {STEPS.map((item, index) => (
               <button
-                key={item.target}
+                type="button" key={item.title}
                 className={index === step ? "is-active" : index < step ? "is-complete" : ""}
                 onClick={() => setStep(index)}
                 aria-label={`Go to step ${index + 1}`}
               />
             ))}
           </div>
-          <div className="product-tour__actions">
-            {step > 0 && <button className="product-tour__back" onClick={() => setStep(step - 1)}><ChevronLeft />Back</button>}
-            <button className="product-tour__next" onClick={() => isLast ? onClose() : setStep(step + 1)}>
-              {isLast ? "Start exploring" : "Next"}{!isLast && <ChevronRight />}
-            </button>
-          </div>
+          {step > 0 && <button type="button" className="dl-button" onClick={() => setStep(step - 1)}>Back</button>}
+          <button type="button" className="dl-button dl-button--primary" autoFocus onClick={() => isLast ? onClose() : setStep(step + 1)}>{isLast ? "Done" : "Next"}</button>
         </footer>
       </section>
     </div>

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { getEventById, saveEvent } from "@/lib/kv";
 import { sendBookingStatusEmail } from "@/lib/email";
 import { sendDiscordCreateNotification } from "@/lib/discord";
@@ -46,9 +46,7 @@ export async function POST(request: NextRequest) {
     );
 
     // Broadcast web push to all matching public subscribers
-    broadcastEventNotification(event).catch((err) =>
-      console.error("Push broadcast on approve error:", err)
-    );
+    after(() => broadcastEventNotification(event).catch((err) => console.error("Push broadcast on approve error:", err)));
 
     return NextResponse.json({
       success: true,

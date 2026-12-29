@@ -1,15 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { getPushClient } from "@/lib/push";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-
-function getClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false } });
-}
 
 export async function POST(request: NextRequest) {
   try {
@@ -19,7 +12,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Missing endpoint." }, { status: 400 });
     }
 
-    const client = getClient();
+    const client = getPushClient();
     if (!client) {
       return NextResponse.json({ success: false, error: "Database not configured." }, { status: 503 });
     }

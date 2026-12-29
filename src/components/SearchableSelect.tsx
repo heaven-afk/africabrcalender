@@ -47,8 +47,8 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({ value, onCha
   }, [open]);
 
   return <div className={`smart-select smart-select--${align}`} ref={rootRef}>
-    <button type="button" className="smart-select__trigger" onClick={() => setOpen((current) => !current)} aria-haspopup="listbox" aria-expanded={open}>
-      {selected ? <><ItemMark item={selected} /><span><strong>{selected.label}</strong>{selected.description && <small>{selected.description}</small>}</span></> : <><span className="smart-select__logo"><Gamepad2 /></span><span><strong>{placeholder}</strong></span></>}
+    <button type="button" className={`smart-select__trigger ${selected ? "" : "is-empty"}`} onClick={() => setOpen((current) => !current)} aria-haspopup="listbox" aria-expanded={open}>
+      {selected ? <><ItemMark item={selected} /><span><strong>{selected.label}</strong>{selected.description && <small>{selected.description}</small>}</span></> : <span><strong>{placeholder}</strong></span>}
       <ChevronDown />
     </button>
     {open && <div className="smart-select__popover">
